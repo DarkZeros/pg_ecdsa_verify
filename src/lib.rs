@@ -10,12 +10,19 @@
 //! [starkbank-ecdsa]: https://github.com/starkbank/ecdsa-python/commit/9acdc661b7acde453b9bd6b20c57b88d5a3bf7e3
 //! [Star Bank]: https://starkbank.com/
 //! [pg-ecdsa]: https://github.com/ameensol/pg-ecdsa
+//!
+//! `secp256k1` is verified with [libsecp256k1], the library of Bitcoin Core, which accepts the
+//! same signatures (see `k1.rs`).
+//!
+//! [libsecp256k1]: https://github.com/bitcoin-core/secp256k1
 use pgrx::prelude::*;
 use ecdsa_verify_lib::{Point3D, EcdsaSignature, verify, secp256r1, secp256k1};
 use sha2::{Digest, Sha256};
 use num_bigint::BigInt;
 use num_traits::Zero;
 use std::ops::Rem;
+
+mod k1;
 
 pgrx::pg_module_magic!();
 
@@ -92,14 +99,11 @@ fn decompress_public_key(compressed_key: &[u8], curve_name: &str) -> Vec<u8> {
         (&p - &y).rem(&p)
     };
 
-    // Convert to bytes
+    // x (as given) || y, 32 bytes each
     let mut result = Vec::with_capacity(64);
-    result.extend_from_slice(&x.to_bytes_be().1);
+    result.extend_from_slice(x_bytes);
     let y_bytes = final_y.to_bytes_be().1;
-    // Pad y to 32 bytes if necessary
-    if y_bytes.len() < 32 {
-        result.extend_from_slice(&vec![0u8; 32 - y_bytes.len()]);
-    }
+    result.extend_from_slice(&vec![0u8; 32 - y_bytes.len()]);
     result.extend_from_slice(&y_bytes);
 
     result
@@ -197,7 +201,8 @@ fn tonelli_shanks(n: &BigInt, p: &BigInt) -> BigInt {
 /// # Panics
 ///
 /// * If an unsupported curve name or hash function is provided.
-/// * If the public key is not 33 or 64 bytes.
+/// * If the public key is not 33 or 64 bytes, or a 33-byte key does not start with 0x02 or 0x03.
+/// * If the signature is shorter than 32 bytes.
 ///
 /// # Example
 ///
@@ -226,10 +231,26 @@ pub fn ecdsa_verify(
         _ => panic!("Unsupported curve: {}", curve_name),
     };
 
-    let message_hash = match hash_func {
-        "sha256" => Sha256::digest(input_data).to_vec(),
+    let message_hash: [u8; 32] = match hash_func {
+        "sha256" => Sha256::digest(input_data).into(),
         _ => panic!("Unsupported hash function: {}", hash_func),
     };
+
+    // The errors of malformed input are the same for both curves.
+    if signature.len() < 32 {
+        panic!("Signature must be r (32 bytes) || s, got {} bytes", signature.len());
+    }
+    match public_key.len() {
+        33 if public_key[0] != 0x02 && public_key[0] != 0x03 => {
+            panic!("Invalid compressed key prefix: 0x{:02x}", public_key[0])
+        }
+        33 | 64 => {}
+        _ => panic!("Public key must be 33 bytes (compressed) or 64 bytes (uncompressed), got {}", public_key.len()),
+    }
+
+    if curve_name == "secp256k1" {
+        return k1::verify(public_key, &message_hash, signature);
+    }
 
     let sig = EcdsaSignature {
         r: BigInt::from_bytes_be(num_bigint::Sign::Plus, &signature[..32]),

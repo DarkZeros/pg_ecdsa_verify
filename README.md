@@ -32,7 +32,9 @@ algorithm.
 ## Features
 
 - **Compatibility**: Supports multiple PostgreSQL versions (13 to 18).
-- **Elliptic Curves**: Supports `secp256r1` and `secp256k1` curves.
+- **Elliptic Curves**: Supports `secp256r1` and `secp256k1` curves. `secp256k1` is verified with
+  [libsecp256k1](https://github.com/bitcoin-core/secp256k1), the library of Bitcoin Core, which
+  accepts the same signatures as the Rust implementation (high s included) and is much faster.
 - **Hash Functions**: Supports SHA-256 for hashing input data.
 - **Performance**: Written in Rust for better safety and performance.
 - **Testing**: Comprehensive test suite to ensure reliability.
